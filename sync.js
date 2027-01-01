@@ -48,7 +48,7 @@
     newList.forEach(function (r) {
       var o = lama[r.id]; delete lama[r.id];
       if (!o || tanpaTL(o) !== tanpaTL(r)) ops.push({ t: 'put', id: r.id, rec: r });
-      if (o) (r.anggota || []).forEach(function (m, i) {
+      if (o && J(lsGet('kr_user'), {}).peran !== 'kader') (r.anggota || []).forEach(function (m, i) {
         var om = cari(o, m, i) || {};
         if (JSON.stringify(om.tindakLanjut || null) !== JSON.stringify(m.tindakLanjut || null))
           ops.push({ t: 'tl', id: r.id, idx: i, nama: m.nama, tglLahir: m.tglLahir || '', tl: m.tindakLanjut || null });
@@ -232,6 +232,14 @@
       var st = document.createElement('style');
       st.textContent = '#tabFormBtn,[onclick="toggleTargetModal(true)"],[onclick^="editFamilyRecord"],[onclick^="deleteRecord"]{display:none!important}';
       document.head.appendChild(st);
+    }
+    if (akun.peran === 'kader') {   // menu Tindak Lanjut: kader hanya melihat (dan mencetak)
+      var sk = document.createElement('style');
+      sk.textContent = '#tabPustu [onclick^="pfOpenModal"],#tabPustu [onclick^="pfExportJSON"],#tabPustu [onclick^="pfShareJSON"],#tabPustu [onclick*="pfFileInput"]{display:none!important}';
+      document.head.appendChild(sk);
+      ['pfOpenModal', 'pfSaveForm', 'pfDeleteTL', 'pfImportJSON', 'pfExportJSON', 'pfShareJSON'].forEach(function (nama) {
+        window[nama] = function () { alert('Tindak lanjut hanya diisi oleh petugas Pustu.'); };
+      });
     }
     kunci(); suggestNoUrutRumah(); updateDashboard(); renderAllDataTabs();
   }
