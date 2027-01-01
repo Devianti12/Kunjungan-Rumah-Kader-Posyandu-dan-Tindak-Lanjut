@@ -88,7 +88,7 @@
   // "Hapus Semua Data" hanya membersihkan HP ini; data di server tetap aman lalu diunduh ulang
   proto.removeItem = function (k) {
     if (this === localStorage && k === KEY) {
-      persist('[]'); lsDel('kr_rev');
+      generasi++; persist('[]'); lsDel('kr_rev');
       setTimeout(function () { alert('Data di HP ini dibersihkan. Data di server TIDAK dihapus dan akan diunduh kembali.'); sync(); }, 300);
       return;
     }
@@ -133,7 +133,7 @@
   }
 
   // ---------- sinkronisasi ----------
-  var busy = false, again = false;
+  var busy = false, again = false, generasi = 0;
   function call(body) {
     return fetch(window.KURASI_API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) })
       .then(function (r) { return r.json(); });
@@ -145,10 +145,11 @@
     if (!navigator.onLine) return status('offline');
     busy = true;
     var kirim = queue().filter(function (o) { return !o.ditolak; }).slice(0, 40);
-    var tunda = sibukDipakai();
+    var tunda = sibukDipakai(), gen = generasi;
     status('kirim');
     call({ kode: kode, since: Number(lsGet('kr_rev') || 0), ops: kirim }).then(function (res) {
       if (lsGet('kr_kode') !== kode) return;
+      if (gen !== generasi) { again = true; return; }   // data HP baru saja dibersihkan: ulangi dari awal
       if (!res.ok) {
         if (res.error === 'KODE') { status('error', 'Kode tidak berlaku'); login('Kode akses tidak berlaku. Data yang belum terkirim tetap tersimpan.'); return; }
         throw new Error(res.error);
@@ -163,15 +164,76 @@
         return false;
       });
       setQueue(q);
+      var pindah = wilayah(J(lsGet('kr_user'), null)) !== wilayah(res.user);
       lsSet('kr_user', JSON.stringify(res.user));
+      if (pindah) { lsSet('kr_rev', '0'); writing.then(function () { location.reload(); }); return; }
       if (!tunda && !sibukDipakai()) { gabung(res); lsSet('kr_rev', String(res.rev)); }
       if (ditolakLain) lsSet('kr_rev', '0');
       if (ditolakPut) alert(ditolakPut + ' data TIDAK terkirim karena desa/posyandunya berbeda dengan kode akses Anda (' + res.user.desa + ' / ' + res.user.posyandu + ').\nBuka data tersebut, perbaiki desa/posyandu, lalu simpan ulang.');
       if (ditolakLain) { alert('Sebagian perubahan tidak diizinkan untuk peran Anda dan dibatalkan.'); again = true; }
       if (q.some(function (o) { return !o.ditolak; }) && kirim.length) again = true;
+      if (res.more) again = true;
       status('ok');
     }).catch(function (e) { console.warn(e); status('error', 'Belum tersambung'); })
       .then(function () { busy = false; if (again) { again = false; setTimeout(sync, 500); } });
+  }
+
+  // ---------- kunci wilayah kerja sesuai kode akses ----------
+  var wilayah = function (u) { return u ? [u.peran, u.desa, u.posyandu].join('|') : ''; };
+  var akun = null;   // kader/pustu yang sedang dipakai
+  function batasiWilayah() {
+    var u = J(lsGet('kr_user'), null);
+    if (!u || u.peran === 'admin') return;
+    var daftar = masterData[u.desa];
+    if (!daftar || (u.peran === 'kader' && daftar.indexOf(u.posyandu) < 0)) {
+      alert('Desa/posyandu pada kode akses ini tidak cocok dengan daftar aplikasi. Hubungi pemegang program.');
+      return;
+    }
+    akun = u;
+    Object.keys(masterData).forEach(function (d) { if (d !== u.desa) delete masterData[d]; });
+    if (u.peran === 'kader') masterData[u.desa] = [u.posyandu];
+  }
+  function pilih(id, nilai) {
+    var el = document.getElementById(id);
+    if (!el) return;
+    var ada = Array.prototype.filter.call(el.options, function (o) { return o.value === nilai; })[0];
+    if (!ada) { ada = new Option(nilai, nilai); el.add(ada); }
+    ada.defaultSelected = true; el.value = nilai; el.disabled = true;
+    el.style.background = '#f1f5f9';
+  }
+  function kunci() {
+    if (!akun) return;
+    ['namaDesa', 'dashFilterDesa', 'filterDesa', 'pfDesa', 'modalDesa'].forEach(function (id) { pilih(id, akun.desa); });
+    if (akun.peran !== 'kader') {
+      // Pustu memilih posyandu hanya di desanya
+      ['updateDashPosyanduDropdown', 'updateFilterPosyanduDropdown'].forEach(function (f) {
+        var el = document.getElementById(f === 'updateDashPosyanduDropdown' ? 'dashFilterPosyandu' : 'filterPosyandu');
+        if (el.options.length <= 1) window[f]();
+      });
+      return;
+    }
+    if (document.getElementById('namaPosyandu').value !== akun.posyandu) updatePosyanduDropdown();
+    ['namaPosyandu', 'dashFilterPosyandu', 'filterPosyandu', 'modalPosyandu'].forEach(function (id) { pilih(id, akun.posyandu); });
+  }
+  function pasangKunci() {
+    if (!akun) return;
+    // kunci lagi setiap kali aplikasi membuat ulang atau mengosongkan pilihan
+    ['cancelEdit', 'switchTab', 'pfInitFilters', 'toggleTargetModal'].forEach(function (nama) {
+      var asli = window[nama];
+      window[nama] = function () {
+        var hasil = asli.apply(this, arguments);
+        kunci();
+        if (nama === 'cancelEdit') suggestNoUrutRumah();
+        if (nama === 'toggleTargetModal' && akun.peran === 'kader') loadTargetModalValues();
+        return hasil;
+      };
+    });
+    if (akun.peran === 'pustu') {   // Pustu hanya mengisi tindak lanjut
+      var st = document.createElement('style');
+      st.textContent = '#tabFormBtn,[onclick="toggleTargetModal(true)"],[onclick^="editFamilyRecord"],[onclick^="deleteRecord"]{display:none!important}';
+      document.head.appendChild(st);
+    }
+    kunci(); suggestNoUrutRumah(); updateDashboard(); renderAllDataTabs();
   }
 
   // ---------- tampilan status & masuk ----------
@@ -217,7 +279,7 @@
           setQueue([]); persist('[]'); lsDel(TKEY);
         }
         lsSet('kr_kode', kode); lsSet('kr_user', JSON.stringify(u)); lsSet('kr_rev', '0');
-        d.remove(); sync();
+        writing.then(function () { location.reload(); });   // muat ulang agar wilayah terkunci sejak awal
       }).catch(function () { p.textContent = 'Tidak bisa terhubung. Periksa internet dan isi config.js.'; });
     };
     document.body.appendChild(d);
@@ -226,7 +288,9 @@
   var mulaiAsli = window.onload;
   window.onload = function () {
     openDB().then(function () {
+      if (lsGet('kr_kode')) batasiWilayah();
       if (mulaiAsli) mulaiAsli.call(window);
+      pasangKunci();
       buatBar(); document.body.style.paddingBottom = '56px';
       if (!lsGet('kr_kode')) login(); else { status('ok'); sync(); }
       setInterval(function () { if (!document.hidden) sync(); }, 20000);
